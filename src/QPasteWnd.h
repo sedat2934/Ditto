@@ -128,6 +128,7 @@ public:
 
     //protected:
     CQListCtrl m_lstHeader;
+    CQListCtrl m_lstPinned;
 
     CAlphaBlend m_Alpha;
 	//CEditWithButton m_search;
@@ -154,6 +155,10 @@ public:
     CQPasteWndThread m_thread;
 	CQPasteWndThread m_extraDataThread;
 	std::vector<CMainTable> m_listItems;
+	std::vector<CMainTable> m_pinnedItems;
+	bool m_bPinnedListActive;
+	int m_pinnedDividerY;
+	static const int MAX_VISIBLE_PINNED_ITEMS = 8;
 
 	std::list<CPoint> m_loadItems;
     std::list<CClipFormatQListCtrl> m_ExtraDataLoadItems;
@@ -168,6 +173,7 @@ public:
 	bool m_showScrollBars;
 	CModernScrollBar m_modernScrollBar;       // Vertical scrollbar
 	CModernScrollBar m_modernScrollBarHorz;   // Horizontal scrollbar
+	CModernScrollBar m_pinnedScrollBar;       // Vertical scrollbar for pinned list
 	int m_leftSelectedCompareId;
 	INT64 m_extraDataCounter;
 	CPopup m_popupMsg;
@@ -182,6 +188,8 @@ public:
     void RefreshNc();
     void UpdateStatus(bool bRepaintImmediately = false); // regenerates the status (caption) text
     BOOL FillList(CString csSQLSearch = "");
+    void FillPinnedList(const CString& isDistinct = _T(""), const CString& dataJoin = _T(""), const CString& searchFilter = _T(""));
+    CQListCtrl& GetActiveList() { return m_bPinnedListActive ? m_lstPinned : m_lstHeader; }
     BOOL HideQPasteWindow(bool releaseFocus, BOOL clearSearchData = -1);
     BOOL ShowQPasteWindow(BOOL bFillList = TRUE);
     void MoveControls();
@@ -627,4 +635,10 @@ public:
 	afx_msg void OnUpdateSpecialpastePastenewguid(CCmdUI* pCmdUI);
 	afx_msg void OnSpecialpastePasteAsImage();
 	afx_msg void OnUpdateSpecialpastePasteAsImage(CCmdUI* pCmdUI);
+	afx_msg void GetPinnedDispInfo(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnNMClickPinnedList(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnNMDblclkPinnedList(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnNMRClickPinnedList(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnSetFocusPinnedList(NMHDR* pNMHDR, LRESULT* pResult);
+	afx_msg void OnSetFocusMainList(NMHDR* pNMHDR, LRESULT* pResult);
 };

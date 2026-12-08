@@ -48,6 +48,7 @@ static char THIS_FILE[] = __FILE__;
 #define ON_TOP_WARNING 0x209
 #define ID_SYSTEM_BUTTON		0x210
 #define ID_NO_SEARCH_RESULTS	0x211
+#define ID_LIST_PINNED			0x212
 
 
 #define QPASTE_WIDTH			200
@@ -87,6 +88,8 @@ CQPasteWnd::CQPasteWnd()
 	m_lastDbWrite = 0;
 	m_pendingRefresh = false;
 	m_lastNonActiveMouseMove = 0;
+	m_bPinnedListActive = false;
+	m_pinnedDividerY = -1;
 }
 
 CQPasteWnd::~CQPasteWnd()
@@ -126,6 +129,7 @@ BEGIN_MESSAGE_MAP(CQPasteWnd, CWndEx)
 	ON_NOTIFY(LVN_BEGINDRAG, ID_LIST_HEADER, OnBegindrag)
 	ON_WM_SYSKEYDOWN()
 	ON_NOTIFY(LVN_GETDISPINFO, ID_LIST_HEADER, GetDispInfo)
+	ON_NOTIFY(LVN_GETDISPINFO, ID_LIST_PINNED, GetPinnedDispInfo)
 	ON_NOTIFY(LVN_ODFINDITEM, ID_LIST_HEADER, OnFindItem)
 	ON_COMMAND(ID_MENU_FIRSTTENHOTKEYS_USECTRLNUM, OnMenuFirsttenhotkeysUsectrlnum)
 	ON_COMMAND(ID_MENU_FIRSTTENHOTKEYS_SHOWHOTKEYTEXT, OnMenuFirsttenhotkeysShowhotkeytext)
@@ -191,6 +195,7 @@ BEGIN_MESSAGE_MAP(CQPasteWnd, CWndEx)
 	ON_MESSAGE(CB_SEARCH, OnSearch)
 	ON_MESSAGE(NM_DELETE, OnDelete)
 	ON_NOTIFY(NM_GETTOOLTIPTEXT, ID_LIST_HEADER, OnGetToolTipText)
+	ON_NOTIFY(NM_GETTOOLTIPTEXT, ID_LIST_PINNED, OnGetToolTipText)
 	ON_MESSAGE(NM_SELECT_DB_ID, OnListSelect_DB_ID)
 	ON_MESSAGE(WM_REFRESH_VIEW, OnRefreshView)
 	ON_MESSAGE(WM_RELOAD_CLIP_IN_UI, OnReloadClipInUI)
@@ -290,6 +295,11 @@ BEGIN_MESSAGE_MAP(CQPasteWnd, CWndEx)
 	ON_NOTIFY(NM_DBLCLK, ID_LIST_HEADER, &CQPasteWnd::OnNMDblclkList1)
 	ON_NOTIFY(NM_RCLICK, ID_LIST_HEADER, &CQPasteWnd::OnNMRClickList1)
 	ON_NOTIFY(NM_RDBLCLK, ID_LIST_HEADER, &CQPasteWnd::OnNMRDblclkList1)
+	ON_NOTIFY(NM_SETFOCUS, ID_LIST_HEADER, &CQPasteWnd::OnSetFocusMainList)
+	ON_NOTIFY(NM_CLICK, ID_LIST_PINNED, &CQPasteWnd::OnNMClickPinnedList)
+	ON_NOTIFY(NM_DBLCLK, ID_LIST_PINNED, &CQPasteWnd::OnNMDblclkPinnedList)
+	ON_NOTIFY(NM_RCLICK, ID_LIST_PINNED, &CQPasteWnd::OnNMRClickPinnedList)
+	ON_NOTIFY(NM_SETFOCUS, ID_LIST_PINNED, &CQPasteWnd::OnSetFocusPinnedList)
 	ON_COMMAND(ID_QUICKOPTIONS_SHOWTEXTFORFIRSTTENCOPYHOTKEYS, &CQPasteWnd::OnQuickoptionsShowtextforfirsttencopyhotkeys)
 	ON_UPDATE_COMMAND_UI(ID_QUICKOPTIONS_SHOWTEXTFORFIRSTTENCOPYHOTKEYS, &CQPasteWnd::OnUpdateQuickoptionsShowtextforfirsttencopyhotkeys)
 	ON_COMMAND(ID_QUICKOPTIONS_SHOWINDICATORACLIPHASBEENPASTED, &CQPasteWnd::OnQuickoptionsShowindicatoracliphasbeenpasted)
@@ -448,6 +458,28 @@ int CQPasteWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	m_modernScrollBarHorz.Create(this, &m_lstHeader, ScrollBarOrientation::Horizontal);
 	m_modernScrollBarHorz.SetDPI(&m_DittoWindow.m_dpi);
 	m_modernScrollBarHorz.SetColors(
+		CGetSetOptions::m_Theme.ScrollBarTrack(),
+		CGetSetOptions::m_Theme.ScrollBarThumb(),
+		CGetSetOptions::m_Theme.ScrollBarThumbHover()
+	);
+
+	// Create pinned items list control below search bar
+	if (!m_lstPinned.Create(WS_TABSTOP | WS_CHILD | WS_CLIPSIBLINGS | LVS_NOCOLUMNHEADER | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_OWNERDATA | LVS_OWNERDRAWFIXED, CRect(0, 0, 0, 0), this, ID_LIST_PINNED))
+	{
+		ASSERT(FALSE);
+		return -1;
+	}
+	m_lstPinned.SetDpiInfo(&m_DittoWindow.m_dpi);
+	m_lstPinned.SetShowTextForFirstTenHotKeys(FALSE);
+	m_lstPinned.m_bNotifyFillRestOfList = false;
+	m_lstPinned.SetExtendedStyle(LVS_EX_FULLROWSELECT | LVS_EX_HEADERDRAGDROP);
+	m_lstPinned.InsertColumn(0, _T(""), LVCFMT_LEFT, 2500, 0);
+	m_lstPinned.ShowWindow(SW_HIDE);
+
+	// Create independent modern scrollbar overlay for pinned list
+	m_pinnedScrollBar.Create(this, &m_lstPinned, ScrollBarOrientation::Vertical);
+	m_pinnedScrollBar.SetDPI(&m_DittoWindow.m_dpi);
+	m_pinnedScrollBar.SetColors(
 		CGetSetOptions::m_Theme.ScrollBarTrack(),
 		CGetSetOptions::m_Theme.ScrollBarThumb(),
 		CGetSetOptions::m_Theme.ScrollBarThumbHover()
@@ -691,14 +723,35 @@ void CQPasteWnd::MoveControls()
 	}
 
 	int searchRowStart = 33;
+	int searchRowHeight = m_DittoWindow.m_dpi.Scale(searchRowStart);
 
-	/*if(CGetSetOptions::m_bShowPersistent)
+	int rowHeight = m_lstPinned.GetRowHeight();
+	if (rowHeight <= 0)
 	{
-		searchRowStart = 41;
-	}*/
+		rowHeight = m_lstHeader.GetRowHeight();
+	}
+	if (rowHeight <= 0)
+	{
+		rowHeight = m_DittoWindow.m_dpi.Scale(20);
+	}
 
-	int nWidth = cx;
-	int listBoxBottomOffset = m_DittoWindow.m_dpi.Scale(searchRowStart);
+	int pinnedCount = (int)m_pinnedItems.size();
+	int dividerHeight = (pinnedCount > 0) ? m_DittoWindow.m_dpi.Scale(2) : 0;
+	int pinnedHeight = 0;
+
+	if (pinnedCount > 0)
+	{
+		int visiblePinnedRows = min(pinnedCount, MAX_VISIBLE_PINNED_ITEMS);
+		int desiredPinnedHeight = visiblePinnedRows * rowHeight;
+		int minMainHeight = rowHeight * 2;
+		int maxAvailablePinnedHeight = max(0, cy - topOfListBox - searchRowHeight - dividerHeight - minMainHeight);
+		pinnedHeight = min(desiredPinnedHeight, maxAvailablePinnedHeight);
+	}
+
+	int pinnedTop = cy - pinnedHeight;
+	int searchBottom = (pinnedHeight > 0) ? (pinnedTop - dividerHeight) : cy;
+	int mainListBottom = max(topOfListBox, searchBottom - searchRowHeight);
+	m_pinnedDividerY = (pinnedHeight > 0) ? (pinnedTop - dividerHeight) : -1;
 
 	int extraSize = 0;
 
@@ -711,10 +764,7 @@ void CQPasteWnd::MoveControls()
 		extraSize = m_DittoWindow.m_dpi.Scale(::GetSystemMetrics(SM_CXVSCROLL));
 
 		CRgn rgnRect;
-		CRect r;
-		m_lstHeader.GetWindowRect(&r);
-
-		rgnRect.CreateRectRgn(0, 0, cx, (cy - listBoxBottomOffset - topOfListBox) );
+		rgnRect.CreateRectRgn(0, 0, cx, max(0, mainListBottom - topOfListBox));
 
 		m_lstHeader.SetWindowRgn(rgnRect, TRUE);
 	}
@@ -733,15 +783,18 @@ void CQPasteWnd::MoveControls()
 		m_modernScrollBarHorz.ShowWindow(SW_HIDE);
 
 		auto border = m_DittoWindow.m_dpi.Scale(10);
-		m_noSearchResultsStatic.MoveWindow(border, topOfListBox + border, cx - border, cy - listBoxBottomOffset - topOfListBox + 1 - border);
+		m_noSearchResultsStatic.MoveWindow(border, topOfListBox + border, cx - border, max(0, mainListBottom - topOfListBox + 1 - border));
 	}
 	else
 	{
 		m_lstHeader.ShowWindow(SW_SHOW);
 		m_noSearchResultsStatic.ShowWindow(SW_HIDE);
 
-		m_lstHeader.MoveWindow(0, topOfListBox, cx + extraSize, cy - listBoxBottomOffset - topOfListBox + extraSize + 1);
+		m_lstHeader.MoveWindow(0, topOfListBox, cx + extraSize, max(0, mainListBottom - topOfListBox) + extraSize + 1);
 		
+		m_modernScrollBar.SetVisibleBottom(mainListBottom);
+		m_modernScrollBarHorz.SetVisibleBottom(mainListBottom);
+
 		// Update modern scrollbar position and visibility (only if enabled)
 		if (CGetSetOptions::m_useModernScrollBar)
 		{
@@ -766,11 +819,52 @@ void CQPasteWnd::MoveControls()
 			m_modernScrollBarHorz.Hide(false);
 		}
 	}
-	m_search.MoveWindow(m_DittoWindow.m_dpi.Scale(34), cy - m_DittoWindow.m_dpi.Scale(searchRowStart - 5), cx - m_DittoWindow.m_dpi.Scale(70), m_DittoWindow.m_dpi.Scale(25));
+	m_search.MoveWindow(m_DittoWindow.m_dpi.Scale(34), searchBottom - m_DittoWindow.m_dpi.Scale(searchRowStart - 5), cx - m_DittoWindow.m_dpi.Scale(70), m_DittoWindow.m_dpi.Scale(25));
 
-	m_systemMenu.MoveWindow(cx - m_DittoWindow.m_dpi.Scale(30), cy - m_DittoWindow.m_dpi.Scale(28), m_DittoWindow.m_dpi.Scale(24), m_DittoWindow.m_dpi.Scale(24));
+	m_systemMenu.MoveWindow(cx - m_DittoWindow.m_dpi.Scale(30), searchBottom - m_DittoWindow.m_dpi.Scale(28), m_DittoWindow.m_dpi.Scale(24), m_DittoWindow.m_dpi.Scale(24));
 
-	m_ShowGroupsFolderBottom.MoveWindow(m_DittoWindow.m_dpi.Scale(4), cy - m_DittoWindow.m_dpi.Scale(28), m_DittoWindow.m_dpi.Scale(24), m_DittoWindow.m_dpi.Scale(24));
+	m_ShowGroupsFolderBottom.MoveWindow(m_DittoWindow.m_dpi.Scale(4), searchBottom - m_DittoWindow.m_dpi.Scale(28), m_DittoWindow.m_dpi.Scale(24), m_DittoWindow.m_dpi.Scale(24));
+
+	if (pinnedHeight > 0)
+	{
+		if (hideNativeScrollbar)
+		{
+			CRgn rgnPinned;
+			rgnPinned.CreateRectRgn(0, 0, cx, pinnedHeight);
+			m_lstPinned.SetWindowRgn(rgnPinned, TRUE);
+		}
+		else
+		{
+			m_lstPinned.SetWindowRgn(NULL, TRUE);
+		}
+
+		m_lstPinned.ShowWindow(SW_SHOW);
+		m_lstPinned.MoveWindow(0, pinnedTop, cx + extraSize, pinnedHeight + extraSize + 1);
+
+		m_pinnedScrollBar.SetVisibleBottom(cy);
+		if (CGetSetOptions::m_useModernScrollBar)
+		{
+			if (CGetSetOptions::m_showScrollBar)
+			{
+				m_pinnedScrollBar.UpdateScrollBar();
+				m_pinnedScrollBar.Show(false);
+			}
+			else
+			{
+				m_pinnedScrollBar.UpdateScrollBar();
+				m_pinnedScrollBar.Hide(false);
+			}
+		}
+		else
+		{
+			m_pinnedScrollBar.Hide(false);
+		}
+	}
+	else
+	{
+		m_lstPinned.ShowWindow(SW_HIDE);
+		m_pinnedScrollBar.Hide(false);
+	}
 
 	/*if (CGetSetOptions::m_bShowPersistent &&
 		CGetSetOptions::m_bShowAlwaysOnTopWarning)
@@ -803,7 +897,9 @@ void CQPasteWnd::OnActivate(UINT nState, CWnd* pWndOther, BOOL bMinimized)
 {
 	CWndEx::OnActivate(nState, pWndOther, bMinimized);
 
-	if (m_bHideWnd == false || (m_lstHeader.GetToolTipHWnd() != NULL && m_lstHeader.GetToolTipHWnd() == pWndOther->GetSafeHwnd()))
+	if (m_bHideWnd == false ||
+		(m_lstHeader.GetToolTipHWnd() != NULL && m_lstHeader.GetToolTipHWnd() == pWndOther->GetSafeHwnd()) ||
+		(m_lstPinned.GetToolTipHWnd() != NULL && m_lstPinned.GetToolTipHWnd() == pWndOther->GetSafeHwnd()))
 	{
 		return;
 	}
@@ -832,6 +928,7 @@ void CQPasteWnd::OnActivate(UINT nState, CWnd* pWndOther, BOOL bMinimized)
 		}
 
 		m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 	}
 	else if (nState == WA_ACTIVE || nState == WA_CLICKACTIVE)
 	{
@@ -905,6 +1002,8 @@ BOOL CQPasteWnd::HideQPasteWindow(bool releaseFocus, BOOL clearSearchData)
 	KillTimer(TIMER_FILL_CACHE);
 
 	m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
+	m_bPinnedListActive = false;
 
 	m_popupMsg.Hide();
 
@@ -1002,6 +1101,10 @@ BOOL CQPasteWnd::ShowQPasteWindow(BOOL bFillList)
 	m_lstHeader.SetNumberOfLinesPerRow(CGetSetOptions::GetLinesPerRow(), false);
 	m_lstHeader.SetShowTextForFirstTenHotKeys(CGetSetOptions::GetShowTextForFirstTenHotKeys());
 	m_lstHeader.SetShowIfClipWasPasted(CGetSetOptions::GetShowIfClipWasPasted());
+	m_lstPinned.SetNumberOfLinesPerRow(CGetSetOptions::GetLinesPerRow(), false);
+	m_lstPinned.SetShowTextForFirstTenHotKeys(FALSE);
+	m_lstPinned.SetShowIfClipWasPasted(CGetSetOptions::GetShowIfClipWasPasted());
+	m_bPinnedListActive = false;
 
 	if (bFillList)
 	{
@@ -1093,7 +1196,7 @@ BOOL CQPasteWnd::OpenSelection(CSpecialPasteOptions pasteOptions)
 {
 	Log(_T("Start Open Selection"));
 	ARRAY IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	GetActiveList().GetSelectionItemData(IDs);
 
 	INT_PTR count = IDs.GetSize();
 
@@ -1461,6 +1564,7 @@ BOOL CQPasteWnd::FillList(CString csSQLSearch)
 	KillTimer(TIMER_DO_SEARCH);
 
 	m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 
 	Log(StrF(_T("Start Fill List - %s"), csSQLSearch));
 
@@ -1654,16 +1758,35 @@ BOOL CQPasteWnd::FillList(CString csSQLSearch)
 		m_strSearch = csSQLSearch;
 	}
 
+	CString pinnedSearchFilter = strFilter;
+	CString mainFilter = strFilter;
+
+	if (!m_bShowStarredClips)
+	{
+		CString nonStickyFilter;
+		if (theApp.m_GroupID < 0)
+		{
+			nonStickyFilter.Format(_T("(%s) AND Main.stickyClipOrder = %d"), strFilter, INVALID_STICKY);
+		}
+		else
+		{
+			nonStickyFilter.Format(_T("(%s) AND Main.stickyClipGroupOrder = %d"), strFilter, INVALID_STICKY);
+		}
+		mainFilter = nonStickyFilter;
+	}
+
 	CString sql;
 	CString countSql;
 
 	//Format the count and select sql queries for the thread
-	countSql.Format(_T("SELECT COUNT(%s Main.lID) FROM Main %s where %s"), IsDistinct, dataJoin, strFilter);
+	countSql.Format(_T("SELECT COUNT(%s Main.lID) FROM Main %s where %s"), IsDistinct, dataJoin, mainFilter);
 
 	sql.Format(_T("SELECT %s Main.lID, Main.mText, Main.lParentID, Main.lDontAutoDelete, ")
 		_T("Main.lShortCut, Main.bIsGroup, Main.QuickPasteText, Main.clipOrder, Main.clipGroupOrder, ")
 		_T("Main.stickyClipOrder, Main.stickyClipGroupOrder, Main.lDate, Main.lastPasteDate FROM Main %s ")
-		_T("where %s order by %s"), IsDistinct, dataJoin, strFilter, csSort);
+		_T("where %s order by %s"), IsDistinct, dataJoin, mainFilter, csSort);
+
+	FillPinnedList(IsDistinct, dataJoin, pinnedSearchFilter);
 
 
 	{
@@ -1690,6 +1813,73 @@ BOOL CQPasteWnd::FillList(CString csSQLSearch)
 	return TRUE;
 }
 
+void CQPasteWnd::FillPinnedList(const CString& isDistinct, const CString& dataJoin, const CString& searchFilter)
+{
+	std::vector<CMainTable> pinned;
+
+	if (!m_bShowStarredClips)
+	{
+		try
+		{
+			CString pinnedFilter;
+			CString pinnedSort;
+
+			if (theApp.m_GroupID < 0)
+			{
+				pinnedSort = _T("Main.stickyClipOrder DESC, Main.bIsGroup ASC, Main.clipOrder DESC");
+				if (searchFilter.IsEmpty())
+				{
+					pinnedFilter.Format(_T("Main.stickyClipOrder != %d AND Main.bIsGroup = 0"), INVALID_STICKY);
+				}
+				else
+				{
+					pinnedFilter.Format(_T("(%s) AND Main.stickyClipOrder != %d"), searchFilter, INVALID_STICKY);
+				}
+			}
+			else
+			{
+				pinnedSort = _T("Main.stickyClipGroupOrder DESC, Main.bIsGroup ASC, Main.clipGroupOrder DESC");
+				if (searchFilter.IsEmpty())
+				{
+					pinnedFilter.Format(_T("Main.lParentID = %d AND Main.stickyClipGroupOrder != %d"), theApp.m_GroupID, INVALID_STICKY);
+				}
+				else
+				{
+					pinnedFilter.Format(_T("(%s) AND Main.stickyClipGroupOrder != %d"), searchFilter, INVALID_STICKY);
+				}
+			}
+
+			CString sql;
+			sql.Format(_T("SELECT %s Main.lID, Main.mText, Main.lParentID, Main.lDontAutoDelete, ")
+				_T("Main.lShortCut, Main.bIsGroup, Main.QuickPasteText, Main.clipOrder, Main.clipGroupOrder, ")
+				_T("Main.stickyClipOrder, Main.stickyClipGroupOrder, Main.lDate, Main.lastPasteDate FROM Main %s ")
+				_T("where %s order by %s"), isDistinct, dataJoin, pinnedFilter, pinnedSort);
+
+			CppSQLite3Query q = theApp.m_db.execQuery(sql);
+			while (q.eof() == false)
+			{
+				CMainTable table;
+				FillMainTable(table, q);
+				pinned.push_back(table);
+				q.nextRow();
+			}
+		}
+		CATCH_SQLITE_EXCEPTION
+	}
+
+	{
+		ATL::CCritSecLock csLock(m_CritSection.m_sect);
+		m_pinnedItems.swap(pinned);
+	}
+
+	if (::IsWindow(m_lstPinned.m_hWnd))
+	{
+		m_lstPinned.SetItemCountEx((int)m_pinnedItems.size(), LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
+		m_lstPinned.RefreshVisibleRows();
+		m_lstPinned.RedrawWindow();
+	}
+}
+
 void CQPasteWnd::ShowRightClickMenu()
 {
 	POINT pp;
@@ -1705,11 +1895,12 @@ void CQPasteWnd::ShowRightClickMenu()
 			return;
 		}
 
-		int nItem = m_lstHeader.GetCaret();
+		CQListCtrl& activeList = GetActiveList();
+		int nItem = activeList.GetCaret();
 
 		CRect rc;
-		m_lstHeader.GetItemRect(nItem, rc, LVIR_BOUNDS);
-		ClientToScreen(rc);
+		activeList.GetItemRect(nItem, rc, LVIR_BOUNDS);
+		activeList.ClientToScreen(rc);
 
 		if (rc.PtInRect(pp) == FALSE)
 		{
@@ -2137,6 +2328,7 @@ void CQPasteWnd::SetLinesPerRow(int lines, bool force, bool resetListCount)
 
 	CGetSetOptions::SetLinesPerRow(lines);
 	m_lstHeader.SetNumberOfLinesPerRow(lines, force);
+	m_lstPinned.SetNumberOfLinesPerRow(lines, force);
 
 	ATL::CCritSecLock csLock(m_CritSection.m_sect);
 
@@ -2150,6 +2342,12 @@ void CQPasteWnd::SetLinesPerRow(int lines, bool force, bool resetListCount)
 		m_lstHeader.SetItemCountEx(listCount);
 		m_lstHeader.SetListPos(Indexs[0]);
 		m_lstHeader.RefreshVisibleRows();
+
+		int pinnedCount = (int)m_pinnedItems.size();
+		m_lstPinned.SetItemCountEx(0);
+		m_lstPinned.SetItemCountEx(pinnedCount);
+		m_lstPinned.RefreshVisibleRows();
+		MoveControls();
 	}
 }
 
@@ -2209,6 +2407,7 @@ void CQPasteWnd::UpdateFont()
 	CGetSetOptions::GetFont(lf);
 	lf.lfHeight = m_DittoWindow.m_dpi.Scale(lf.lfHeight);
 	m_lstHeader.SetLogFont(lf);
+	m_lstPinned.SetLogFont(lf);
 
 	m_SearchFont.DeleteObject();
 	m_SearchFont.CreateFont(-m_DittoWindow.m_dpi.Scale(15), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, 3, 2, 1, 34, _T("Segoe UI"));
@@ -2228,6 +2427,7 @@ void CQPasteWnd::UpdateFont()
 	m_noSearchResultsStatic.SetFont(&m_SearchFont);
 
 	m_lstHeader.CreateSmallFont();
+	m_lstPinned.CreateSmallFont();
 }
 
 void CQPasteWnd::OnMenuFirsttenhotkeysUsectrlnum()
@@ -2618,13 +2818,14 @@ void CQPasteWnd::OnElevateAppToPasteIntoElevatedApp()
 void CQPasteWnd::OnMenuExport()
 {
 	CClipIDs IDs;
-	INT_PTR lCount = m_lstHeader.GetSelectedCount();
+	CQListCtrl& activeList = GetActiveList();
+	INT_PTR lCount = activeList.GetSelectedCount();
 	if (lCount <= 0)
 	{
 		return;
 	}
 
-	m_lstHeader.GetSelectionItemData(IDs);
+	activeList.GetSelectionItemData(IDs);
 	lCount = IDs.GetSize();
 	if (lCount <= 0)
 	{
@@ -2863,6 +3064,47 @@ void CQPasteWnd::DeleteSelectedRows()
 	CClipIDs IDs;
 	ARRAY Indexs;
 
+	if (m_bPinnedListActive)
+	{
+		if (m_lstPinned.GetSelectedCount() == 0)
+		{
+			return;
+		}
+
+		m_lstPinned.GetSelectionItemData(IDs);
+		m_lstPinned.GetSelectionIndexes(Indexs);
+
+		IDs.DeleteIDs(true, theApp.m_db);
+
+		Indexs.SortDescending();
+		INT_PTR count = Indexs.GetSize();
+		{
+			ATL::CCritSecLock csLock(m_CritSection.m_sect);
+			for (int i = 0; i < count; i++)
+			{
+				if (Indexs[i] < (int)m_pinnedItems.size())
+				{
+					g_HotKeys.Remove(m_pinnedItems[Indexs[i]].m_lID, CHotKey::PASTE_OPEN_CLIP);
+					m_pinnedItems.erase(m_pinnedItems.begin() + Indexs[i]);
+				}
+			}
+		}
+
+		CClip::m_LastAddedCRC = 0;
+		m_extraDataThread.FireLoadAccelerators();
+		m_lstPinned.SetItemCountEx((int)m_pinnedItems.size());
+		m_lstPinned.RefreshVisibleRows();
+		m_lstPinned.RedrawWindow();
+		if (m_pinnedItems.empty())
+		{
+			m_bPinnedListActive = false;
+			m_lstHeader.SetFocus();
+		}
+		MoveControls();
+		UpdateStatus();
+		return;
+	}
+
 	if (m_lstHeader.GetSelectedCount() == 0)
 	{
 		return;
@@ -2987,32 +3229,33 @@ void CQPasteWnd::MoveSelection(bool down, bool requireModifersActive)
 {
 	if (m_bModifersMoveActive || requireModifersActive == false)
 	{
+		CQListCtrl& activeList = GetActiveList();
 		ARRAY arr;
-		m_lstHeader.GetSelectionIndexes(arr);
+		activeList.GetSelectionIndexes(arr);
 		if (arr.GetCount() > 0)
 		{
 			int index = arr[0];
 
 			if (down)
 			{
-				if (index < m_lstHeader.GetItemCount() - 1)
+				if (index < activeList.GetItemCount() - 1)
 				{
-					m_lstHeader.SetListPos(index + 1);
+					activeList.SetListPos(index + 1);
 				}
 			}
 			else
 			{
 				if (index > 0)
 				{
-					m_lstHeader.SetListPos(index - 1);
+					activeList.SetListPos(index - 1);
 				}
 			}
 		}
 		else
 		{
-			if (m_lstHeader.GetItemCount() > 0)
+			if (activeList.GetItemCount() > 0)
 			{
-				m_lstHeader.SetListPos(0);
+				activeList.SetListPos(0);
 			}
 		}
 	}
@@ -3689,9 +3932,10 @@ bool CQPasteWnd::DoActionShowDescription()
 		m_search.AddToSearchHistory();
 	}
 
-	if (m_lstHeader.IsToolTipWindowVisible() == false)
+	CQListCtrl& activeList = GetActiveList();
+	if (activeList.IsToolTipWindowVisible() == false)
 	{
-		ret = m_lstHeader.ShowFullDescription(false, false);
+		ret = activeList.ShowFullDescription(false, false);
 	}
 	else
 	{
@@ -3889,6 +4133,7 @@ bool CQPasteWnd::DoActionCloseWindow()
 			m_lstHeader.IsToolTipWindowVisible())
 		{
 			m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 			Log(_T("close 2"));
 			ret = true;
 		}
@@ -3976,13 +4221,14 @@ bool CQPasteWnd::DoActionNewClip()
 
 bool CQPasteWnd::DoActionEditClip()
 {
-	if (m_lstHeader.GetSelectedCount() == 0)
+	CQListCtrl& activeList = GetActiveList();
+	if (activeList.GetSelectedCount() == 0)
 	{
 		return false;
 	}
 
 	CClipIDs IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	activeList.GetSelectionItemData(IDs);
 
 	bool textOnly = false;
 	if (GetKeyState(VK_SHIFT) & 0x8000)
@@ -4127,7 +4373,7 @@ bool CQPasteWnd::DoActionPasteSelected()
 
 bool CQPasteWnd::DoActionDeleteSelected()
 {
-	if (::GetFocus() == m_lstHeader.GetSafeHwnd())
+	if (::GetFocus() == m_lstHeader.GetSafeHwnd() || ::GetFocus() == m_lstPinned.GetSafeHwnd())
 	{
 		m_actions.m_handleRepeatKeys = true;
 		DeleteSelectedRows();
@@ -4141,13 +4387,14 @@ bool CQPasteWnd::DoActionClipProperties()
 {
 	bool ret = false;
 
-	if (::GetFocus() == m_lstHeader.GetSafeHwnd())
+	if (::GetFocus() == m_lstHeader.GetSafeHwnd() || ::GetFocus() == m_lstPinned.GetSafeHwnd())
 	{
 		m_bHideWnd = false;
 
+		CQListCtrl& activeList = (::GetFocus() == m_lstPinned.GetSafeHwnd()) ? m_lstPinned : m_lstHeader;
 		ARRAY IDs, Indexes;
-		m_lstHeader.GetSelectionItemData(IDs);
-		m_lstHeader.GetSelectionIndexes(Indexes);
+		activeList.GetSelectionItemData(IDs);
+		activeList.GetSelectionIndexes(Indexes);
 
 		INT_PTR size = IDs.GetSize();
 		if (size < 1)
@@ -5148,11 +5395,11 @@ bool CQPasteWnd::OnToggleLastGroupToggle()
 bool CQPasteWnd::OnMakeTopSticky(bool forceSort)
 {
 	ARRAY IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	GetActiveList().GetSelectionItemData(IDs);
 
 	if (IDs.GetCount() > 0)
 	{
-		bool sort = forceSort;
+		bool changed = forceSort;
 		for (int i = ((int)IDs.GetCount()) - 1; i >= 0; i--)
 		{
 			int id = IDs[i];
@@ -5161,26 +5408,13 @@ bool CQPasteWnd::OnMakeTopSticky(bool forceSort)
 			{
 				clip.MakeStickyTop(theApp.m_GroupID);
 				clip.ModifyMainTable();
-
-				sort = SyncClipDataToArrayData(clip);
+				changed = true;
 			}
 		}
 
-		if (sort)
+		if (changed)
 		{
-			if (theApp.m_GroupID > 0)
-			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::GroupSortDesc);
-			}
-			else
-			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::SortDesc);
-			}
-
-			SelectIds(IDs);
-
-			m_lstHeader.RefreshVisibleRows();
-			m_lstHeader.RedrawWindow();
+			FillList(m_strSearch);
 		}
 	}
 
@@ -5190,11 +5424,11 @@ bool CQPasteWnd::OnMakeTopSticky(bool forceSort)
 bool CQPasteWnd::OnMakeLastSticky()
 {
 	ARRAY IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	GetActiveList().GetSelectionItemData(IDs);
 
 	if (IDs.GetCount() > 0)
 	{
-		bool sort = false;
+		bool changed = false;
 		for (int i = ((int)IDs.GetCount()) - 1; i >= 0; i--)
 		{
 			int id = IDs[i];
@@ -5203,26 +5437,13 @@ bool CQPasteWnd::OnMakeLastSticky()
 			{
 				clip.MakeStickyLast(theApp.m_GroupID);
 				clip.ModifyMainTable();
-
-				sort = SyncClipDataToArrayData(clip);
+				changed = true;
 			}
 		}
 
-		if (sort)
+		if (changed)
 		{
-			if (theApp.m_GroupID > 0)
-			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::GroupSortDesc);
-			}
-			else
-			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::SortDesc);
-			}
-
-			SelectIds(IDs);
-
-			m_lstHeader.RefreshVisibleRows();
-			m_lstHeader.RedrawWindow();
+			FillList(m_strSearch);
 		}
 	}
 
@@ -5232,33 +5453,28 @@ bool CQPasteWnd::OnMakeLastSticky()
 bool CQPasteWnd::OnRemoveStickySetting()
 {
 	ARRAY IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	GetActiveList().GetSelectionItemData(IDs);
 
 	if (IDs.GetCount() > 0)
 	{
-		bool sort = false;
+		bool changed = false;
 		for (int i = ((int)IDs.GetCount()) - 1; i >= 0; i--)
 		{
-			RemoveStickyInternal(IDs[i], sort);
+			int id = IDs[i];
+			CClip clip;
+			if (clip.LoadMainTable(id))
+			{
+				if (clip.RemoveStickySetting(theApp.m_GroupID))
+				{
+					clip.ModifyMainTable();
+					changed = true;
+				}
+			}
 		}
 
-		//theApp.m_FocusID = id;
-
-		if (sort)
+		if (changed)
 		{
-			if (theApp.m_GroupID > 0)
-			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::GroupSortDesc);
-			}
-			else
-			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::SortDesc);
-			}
-
-			//SelectFocusID();
-
-			m_lstHeader.RefreshVisibleRows();
-			m_lstHeader.RedrawWindow();
+			FillList(m_strSearch);
 		}
 	}
 
@@ -5321,7 +5537,14 @@ bool CQPasteWnd::OnImportClip()
 bool CQPasteWnd::DoActionReplaceTopStickyClip()
 {
 	ARRAY IDs;
-	IDs.Add(m_lstHeader.GetItemData(0));
+	if (!m_pinnedItems.empty())
+	{
+		IDs.Add(m_pinnedItems[0].m_lID);
+	}
+	else if (m_lstHeader.GetItemCount() > 0)
+	{
+		IDs.Add(m_lstHeader.GetItemData(0));
+	}
 
 	if (IDs.GetCount() > 0)
 	{
@@ -5943,7 +6166,7 @@ void CQPasteWnd::OnGetToolTipText(NMHDR* pNMHDR, LRESULT* pResult)
 		CString cs;
 		CString clipData = _T("");
 
-		int id = m_lstHeader.GetItemData(pInfo->lItem);
+		int id = (pNMHDR->idFrom == ID_LIST_PINNED) ? m_lstPinned.GetItemData(pInfo->lItem) : m_lstHeader.GetItemData(pInfo->lItem);
 		CppSQLite3Query q = theApp.m_db.execQueryEx(_T("SELECT lID, mText, lDate, lShortCut, clipOrder, clipGroupOrder, stickyClipOrder, stickyClipGroupOrder, lDontAutoDelete, QuickPasteText, lastPasteDate, globalShortCut, lParentID FROM Main WHERE lID = %d"), id);
 		if (q.eof() == false)
 		{
@@ -6097,6 +6320,7 @@ void CQPasteWnd::OnNcLButtonDblClk(UINT nHitTest, CPoint point)
 void CQPasteWnd::OnShowGroupsTop()
 {
 	m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 
 	OnShowGroupsBottom();
 	return;
@@ -6121,6 +6345,7 @@ void CQPasteWnd::OnShowGroupsTop()
 void CQPasteWnd::OnShowGroupsBottom()
 {
 	m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 
 	if (m_GroupTree.IsWindowVisible())
 	{
@@ -6296,6 +6521,7 @@ LRESULT CQPasteWnd::OnToolTipWndInactive(WPARAM wParam, LPARAM lParam)
 		{
 			HideQPasteWindow(false);
 			m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 		}
 	}
 	else
@@ -6304,6 +6530,7 @@ LRESULT CQPasteWnd::OnToolTipWndInactive(WPARAM wParam, LPARAM lParam)
 		if (p == NULL)
 		{
 			m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 		}
 	}
 
@@ -6669,15 +6896,29 @@ LRESULT CQPasteWnd::OnUpdateScrollBar(WPARAM wParam, LPARAM lParam)
 	// Update modern scrollbar position when list scrolls (only if enabled)
 	if (CGetSetOptions::m_useModernScrollBar)
 	{
-		if (wParam == TRUE)
+		if (lParam != 0 && (HWND)lParam == m_lstPinned.m_hWnd)
 		{
-			m_modernScrollBar.Show(false);
-			m_modernScrollBarHorz.Show(false);
+			if (wParam == TRUE)
+			{
+				m_pinnedScrollBar.Show(false);
+			}
+			else
+			{
+				m_pinnedScrollBar.UpdateScrollBar();
+			}
 		}
 		else
 		{
-			m_modernScrollBar.UpdateScrollBar();
-			m_modernScrollBarHorz.UpdateScrollBar();
+			if (wParam == TRUE)
+			{
+				m_modernScrollBar.Show(false);
+				m_modernScrollBarHorz.Show(false);
+			}
+			else
+			{
+				m_modernScrollBar.UpdateScrollBar();
+				m_modernScrollBarHorz.UpdateScrollBar();
+			}
 		}
 	}
 	return 0;
@@ -6734,6 +6975,14 @@ BOOL CQPasteWnd::OnEraseBkgnd(CDC* pDC)
 	CBrush* pOld = pDC->SelectObject(&myBrush);
 	BOOL bRes = pDC->PatBlt(0, 0, rect.Width(), rect.Height(), PATCOPY);
 	pDC->SelectObject(pOld);    // restore old brush
+
+	if (m_pinnedDividerY >= 0 && m_pinnedDividerY < rect.Height())
+	{
+		CRect dividerRect(0, m_pinnedDividerY, rect.Width(), m_pinnedDividerY + max(1, m_DittoWindow.m_dpi.Scale(1)));
+		CBrush dividerBrush(CGetSetOptions::m_Theme.ScrollBarThumb());
+		pDC->FillRect(&dividerRect, &dividerBrush);
+	}
+
 	return bRes;                       // CDialog::OnEraseBkgnd(pDC);
 
 	//return TRUE;
@@ -7253,6 +7502,7 @@ void CQPasteWnd::OnUpdateSpecialpasteSentence(CCmdUI* pCmdUI)
 void CQPasteWnd::OnSystemButton()
 {
 	m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 
 	POINT pp;
 	CMenu cmPopUp;
@@ -7349,6 +7599,9 @@ void CQPasteWnd::OnUpdateSpecialpasteTypoglycemia(CCmdUI* pCmdUI)
 
 void CQPasteWnd::OnNMClickList1(NMHDR* pNMHDR, LRESULT* pResult)
 {
+	m_bPinnedListActive = false;
+	m_lstPinned.RemoveAllSelection();
+
 	CString csText;
 	m_search.GetWindowText(csText);
 	if (csText == _T("crash"))
@@ -7376,6 +7629,9 @@ void CQPasteWnd::OnNMClickList1(NMHDR* pNMHDR, LRESULT* pResult)
 
 void CQPasteWnd::OnNMDblclkList1(NMHDR* pNMHDR, LRESULT* pResult)
 {
+	m_bPinnedListActive = false;
+	m_lstPinned.RemoveAllSelection();
+
 	LPNMITEMACTIVATE pNMItemActivate = reinterpret_cast<LPNMITEMACTIVATE>(pNMHDR);
 
 	MSG msg;
@@ -7392,6 +7648,9 @@ void CQPasteWnd::OnNMDblclkList1(NMHDR* pNMHDR, LRESULT* pResult)
 
 void CQPasteWnd::OnNMRClickList1(NMHDR* pNMHDR, LRESULT* pResult)
 {
+	m_bPinnedListActive = false;
+	m_lstPinned.RemoveAllSelection();
+
 	LPNMITEMACTIVATE pNMItemActivate = reinterpret_cast<LPNMITEMACTIVATE>(pNMHDR);
 	MSG msg;
 	msg.lParam = 0;
@@ -7413,6 +7672,147 @@ void CQPasteWnd::OnNMRDblclkList1(NMHDR* pNMHDR, LRESULT* pResult)
 	if (CheckActions(&msg) == false)
 	{
 	}*/
+	*pResult = 0;
+}
+
+void CQPasteWnd::GetPinnedDispInfo(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	LV_DISPINFO* pDispInfo = (LV_DISPINFO*)pNMHDR;
+	LV_ITEM* pItem = &(pDispInfo)->item;
+
+	if (pItem->mask & LVIF_TEXT)
+	{
+		if (pItem->iSubItem == 0)
+		{
+			ATL::CCritSecLock csLock(m_CritSection.m_sect);
+			if (pItem->iItem >= 0 && (int)m_pinnedItems.size() > pItem->iItem && m_pinnedItems[pItem->iItem].m_lID > 0)
+			{
+				const CMainTable& item = m_pinnedItems[pItem->iItem];
+				CString cs;
+				if (item.m_bDontAutoDelete)
+				{
+					cs += _T("<noautodelete>");
+				}
+				if (item.m_bHasShortCut)
+				{
+					cs += _T("<shortcut>");
+				}
+				if (item.m_bIsGroup)
+				{
+					cs += _T("<group>");
+				}
+				cs += _T("<sticky>");
+				if (item.m_bHasParent)
+				{
+					cs += _T("<ingroup>");
+				}
+				if (item.m_QuickPaste.IsEmpty() == FALSE)
+				{
+					cs += _T("<qpastetext>");
+				}
+				if (item.m_dateCopied != item.m_datePasted)
+				{
+					cs += _T("<pasted>");
+				}
+
+				cs += _T("|") + CMainTableFunctions::GetDisplayText(CGetSetOptions::m_nLinesPerRow, item.m_Desc);
+				lstrcpyn(pItem->pszText, cs, pItem->cchTextMax);
+				pItem->pszText[pItem->cchTextMax - 1] = '\0';
+			}
+		}
+	}
+
+	if (pItem->mask & LVIF_PARAM)
+	{
+		if (pItem->iSubItem == 0)
+		{
+			ATL::CCritSecLock csLock(m_CritSection.m_sect);
+			if (pItem->iItem >= 0 && (int)m_pinnedItems.size() > pItem->iItem)
+			{
+				pItem->lParam = m_pinnedItems[pItem->iItem].m_lID;
+			}
+		}
+	}
+
+	if (pItem->mask & LVIF_CF_DIB && CGetSetOptions::m_bDrawThumbnail)
+	{
+		ATL::CCritSecLock csLock(m_CritSection.m_sect);
+		if (pItem->iItem >= 0 && (int)m_pinnedItems.size() > pItem->iItem)
+		{
+			CF_DibTypeMap::iterator iterDib = m_cf_dibCache.find(m_pinnedItems[pItem->iItem].m_lID);
+			if (iterDib != m_cf_dibCache.end() && iterDib->second.m_hgData != NULL)
+			{
+				pItem->lParam = (LPARAM)&(iterDib->second);
+			}
+		}
+	}
+
+	if (pItem->mask & LVIF_CF_RICHTEXT && CGetSetOptions::m_bDrawRTF)
+	{
+		ATL::CCritSecLock csLock(m_CritSection.m_sect);
+		if (pItem->iItem >= 0 && (int)m_pinnedItems.size() > pItem->iItem)
+		{
+			CF_DibTypeMap::iterator iterRTF = m_cf_rtfCache.find(m_pinnedItems[pItem->iItem].m_lID);
+			if (iterRTF != m_cf_rtfCache.end() && iterRTF->second.m_hgData != NULL)
+			{
+				pItem->lParam = (LPARAM)&(iterRTF->second);
+			}
+		}
+	}
+
+	*pResult = 0;
+}
+
+void CQPasteWnd::OnSetFocusPinnedList(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	m_bPinnedListActive = true;
+	m_lstHeader.RemoveAllSelection();
+	*pResult = 0;
+}
+
+void CQPasteWnd::OnSetFocusMainList(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	m_bPinnedListActive = false;
+	m_lstPinned.RemoveAllSelection();
+	*pResult = 0;
+}
+
+void CQPasteWnd::OnNMClickPinnedList(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	m_bPinnedListActive = true;
+	m_lstHeader.RemoveAllSelection();
+
+	MSG msg;
+	msg.lParam = 0;
+	msg.wParam = VK_MOUSE_CLICK;
+	msg.message = WM_KEYDOWN;
+	CheckActions(&msg);
+	*pResult = 0;
+}
+
+void CQPasteWnd::OnNMDblclkPinnedList(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	m_bPinnedListActive = true;
+	m_lstHeader.RemoveAllSelection();
+
+	MSG msg;
+	msg.lParam = 0;
+	msg.wParam = VK_MOUSE_DOUBLE_CLICK;
+	msg.message = WM_KEYDOWN;
+	CheckActions(&msg);
+	*pResult = 0;
+}
+
+void CQPasteWnd::OnNMRClickPinnedList(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	m_bPinnedListActive = true;
+	m_lstHeader.RemoveAllSelection();
+
+	MSG msg;
+	msg.lParam = 0;
+	msg.wParam = VK_MOUSE_RIGHT_CLICK;
+	msg.message = WM_KEYDOWN;
+	CheckActions(&msg);
 	*pResult = 0;
 }
 
@@ -7551,6 +7951,7 @@ void CQPasteWnd::OnUpdateMenuNewclip32937(CCmdUI* pCmdUI)
 LRESULT CQPasteWnd::OnSearchFocused(WPARAM wParam, LPARAM lParam)
 {
 	m_lstHeader.HidePopup(true);
+	m_lstPinned.HidePopup(true);
 
 	return TRUE;
 }
@@ -7594,6 +7995,7 @@ LRESULT CQPasteWnd::OnDpiChanged(WPARAM wParam, LPARAM lParam)
 
 	m_search.OnDpiChanged();
 	m_lstHeader.OnDpiChanged();
+	m_lstPinned.OnDpiChanged();
 
 	UpdateFont();
 	this->SetLinesPerRow(CGetSetOptions::GetLinesPerRow(), true, false);
@@ -8113,6 +8515,11 @@ void CQPasteWnd::RefreshScrollBarColors()
 		CGetSetOptions::m_Theme.ScrollBarThumbHover()
 	);
 	m_modernScrollBarHorz.SetColors(
+		CGetSetOptions::m_Theme.ScrollBarTrack(),
+		CGetSetOptions::m_Theme.ScrollBarThumb(),
+		CGetSetOptions::m_Theme.ScrollBarThumbHover()
+	);
+	m_pinnedScrollBar.SetColors(
 		CGetSetOptions::m_Theme.ScrollBarTrack(),
 		CGetSetOptions::m_Theme.ScrollBarThumb(),
 		CGetSetOptions::m_Theme.ScrollBarThumbHover()

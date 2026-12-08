@@ -28,6 +28,7 @@ CModernScrollBar::CModernScrollBar()
 	, m_dragStartScrollPos(0)
 	, m_isVisible(false)
 	, m_trackingMouse(false)
+	, m_customVisibleBottom(-1)
 {
 }
 
@@ -115,13 +116,17 @@ void CModernScrollBar::UpdateScrollBar()
 		scrollSize = m_pDPI->Scale(scrollSize);
 	}
 
-	// The list control is clipped by a region to hide the native scrollbar.
-	// searchRowStart is 33 (the height reserved for search bar and options button).
-	int searchRowStart = 33;
-	if (m_pDPI)
-		searchRowStart = m_pDPI->Scale(33);
-	
-	int visibleBottom = parentClientRect.bottom - searchRowStart;
+	int visibleBottom = m_customVisibleBottom;
+	if (visibleBottom < 0)
+	{
+		// The list control is clipped by a region to hide the native scrollbar.
+		// searchRowStart is 33 (the height reserved for search bar and options button).
+		int searchRowStart = 33;
+		if (m_pDPI)
+			searchRowStart = m_pDPI->Scale(33);
+		
+		visibleBottom = parentClientRect.bottom - searchRowStart;
+	}
 
 	CRect scrollRect;
 	

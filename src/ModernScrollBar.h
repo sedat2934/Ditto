@@ -44,6 +44,9 @@ public:
 	
 	// DPI awareness
 	void SetDPI(CDPI* pDPI) { m_pDPI = pDPI; }
+
+	// Custom visible bottom coordinate in parent client space (-1 uses default)
+	void SetVisibleBottom(int bottom) { m_customVisibleBottom = bottom; }
 	
 	// Get orientation
 	ScrollBarOrientation GetOrientation() const { return m_orientation; }
@@ -93,6 +96,7 @@ private:
 	int m_dragStartScrollPos;
 	bool m_isVisible;
 	bool m_trackingMouse;
+	int m_customVisibleBottom;
 	
 	// Timer
 	enum { TIMER_AUTO_HIDE = 1 };

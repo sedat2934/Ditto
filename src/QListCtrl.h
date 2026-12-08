@@ -99,6 +99,7 @@ public:
 	virtual ~CQListCtrl();
 
 	BOOL	m_bShowTextForFirstTenHotKeys;
+	bool	m_bNotifyFillRestOfList = true;
 	// returns the position 1-10 if the index is in the FirstTen block else -1
 	int GetFirstTenNum( int index );
 
