@@ -4935,8 +4935,11 @@ bool CQPasteWnd::DoSaveCurrentClipboard()
 
 bool CQPasteWnd::DoMoveClipDown()
 {
+	CQListCtrl& activeList = GetActiveList();
+	std::vector<CMainTable>& activeItems = m_bPinnedListActive ? m_pinnedItems : m_listItems;
+
 	ARRAY IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	activeList.GetSelectionItemData(IDs);
 
 	m_actions.m_handleRepeatKeys = true;
 
@@ -4952,7 +4955,7 @@ bool CQPasteWnd::DoMoveClipDown()
 				clip.MoveDown(theApp.m_GroupID);
 				clip.ModifyMainTable();
 
-				sort = SyncClipDataToArrayData(clip);
+				sort = SyncClipDataToArrayData(clip) || sort;
 			}
 		}
 
@@ -4960,17 +4963,17 @@ bool CQPasteWnd::DoMoveClipDown()
 		{
 			if (theApp.m_GroupID > 0)
 			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::GroupSortDesc);
+				std::sort(activeItems.begin(), activeItems.end(), CMainTable::GroupSortDesc);
 			}
 			else
 			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::SortDesc);
+				std::sort(activeItems.begin(), activeItems.end(), CMainTable::SortDesc);
 			}
 
 			SelectIds(IDs);
 
-			m_lstHeader.RefreshVisibleRows();
-			m_lstHeader.RedrawWindow();
+			activeList.RefreshVisibleRows();
+			activeList.RedrawWindow();
 		}
 	}
 
@@ -4979,8 +4982,11 @@ bool CQPasteWnd::DoMoveClipDown()
 
 bool CQPasteWnd::DoMoveClipUp()
 {
+	CQListCtrl& activeList = GetActiveList();
+	std::vector<CMainTable>& activeItems = m_bPinnedListActive ? m_pinnedItems : m_listItems;
+
 	ARRAY IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	activeList.GetSelectionItemData(IDs);
 
 	m_actions.m_handleRepeatKeys = true;
 
@@ -4996,7 +5002,7 @@ bool CQPasteWnd::DoMoveClipUp()
 				clip.MoveUp(theApp.m_GroupID);
 				clip.ModifyMainTable();
 
-				sort = SyncClipDataToArrayData(clip);
+				sort = SyncClipDataToArrayData(clip) || sort;
 			}
 		}
 
@@ -5004,17 +5010,17 @@ bool CQPasteWnd::DoMoveClipUp()
 		{
 			if (theApp.m_GroupID > 0)
 			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::GroupSortDesc);
+				std::sort(activeItems.begin(), activeItems.end(), CMainTable::GroupSortDesc);
 			}
 			else
 			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::SortDesc);
+				std::sort(activeItems.begin(), activeItems.end(), CMainTable::SortDesc);
 			}
 
 			SelectIds(IDs);
 
-			m_lstHeader.RefreshVisibleRows();
-			m_lstHeader.RedrawWindow();
+			activeList.RefreshVisibleRows();
+			activeList.RedrawWindow();
 		}
 	}
 
@@ -5023,8 +5029,11 @@ bool CQPasteWnd::DoMoveClipUp()
 
 bool CQPasteWnd::DoMoveClipLast()
 {
+	CQListCtrl& activeList = GetActiveList();
+	std::vector<CMainTable>& activeItems = m_bPinnedListActive ? m_pinnedItems : m_listItems;
+
 	ARRAY IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	activeList.GetSelectionItemData(IDs);
 
 	if (IDs.GetCount() > 0)
 	{
@@ -5035,7 +5044,11 @@ bool CQPasteWnd::DoMoveClipLast()
 			CClip clip;
 			if (clip.LoadMainTable(id))
 			{
-				if (theApp.m_GroupID > 0)
+				if (m_bPinnedListActive)
+				{
+					clip.MakeStickyLast(theApp.m_GroupID);
+				}
+				else if (theApp.m_GroupID > 0)
 				{
 					clip.MakeLastGroupOrder();
 				}
@@ -5046,20 +5059,20 @@ bool CQPasteWnd::DoMoveClipLast()
 				clip.ModifyMainTable();
 
 				//have we loaded all clips, if so then sort and select
-				if (m_listItems.size() == m_lstHeader.GetItemCount())
+				if (m_bPinnedListActive || activeItems.size() == activeList.GetItemCount())
 				{
-					sort = SyncClipDataToArrayData(clip);
+					sort = SyncClipDataToArrayData(clip) || sort;
 				}
 				else
 				{
 					//haven't loaded all clips so this will be out of what we have loaded
 					//remove this from the list, will be shown as they scroll down the list
-					std::vector<CMainTable>::iterator iter = m_listItems.begin();
-					while (iter != m_listItems.end())
+					std::vector<CMainTable>::iterator iter = activeItems.begin();
+					while (iter != activeItems.end())
 					{
 						if (iter->m_lID == clip.ID())
 						{
-							m_listItems.erase(iter);
+							activeItems.erase(iter);
 							break;
 						}
 						iter++;
@@ -5072,18 +5085,18 @@ bool CQPasteWnd::DoMoveClipLast()
 		{
 			if (theApp.m_GroupID > 0)
 			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::GroupSortDesc);
+				std::sort(activeItems.begin(), activeItems.end(), CMainTable::GroupSortDesc);
 			}
 			else
 			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::SortDesc);
+				std::sort(activeItems.begin(), activeItems.end(), CMainTable::SortDesc);
 			}
 
 			SelectIds(IDs);
 		}
 
-		m_lstHeader.RefreshVisibleRows();
-		m_lstHeader.RedrawWindow();
+		activeList.RefreshVisibleRows();
+		activeList.RedrawWindow();
 	}
 
 	return true;
@@ -5091,8 +5104,11 @@ bool CQPasteWnd::DoMoveClipLast()
 
 bool CQPasteWnd::DoMoveClipTOP()
 {
+	CQListCtrl& activeList = GetActiveList();
+	std::vector<CMainTable>& activeItems = m_bPinnedListActive ? m_pinnedItems : m_listItems;
+
 	ARRAY IDs;
-	m_lstHeader.GetSelectionItemData(IDs);
+	activeList.GetSelectionItemData(IDs);
 
 	if (IDs.GetCount() > 0)
 	{
@@ -5103,7 +5119,11 @@ bool CQPasteWnd::DoMoveClipTOP()
 			CClip clip;
 			if (clip.LoadMainTable(id))
 			{
-				if (theApp.m_GroupID > 0)
+				if (m_bPinnedListActive)
+				{
+					clip.MakeStickyTop(theApp.m_GroupID);
+				}
+				else if (theApp.m_GroupID > 0)
 				{
 					clip.MakeLatestGroupOrder();
 				}
@@ -5113,7 +5133,7 @@ bool CQPasteWnd::DoMoveClipTOP()
 				}
 				clip.ModifyMainTable();
 
-				sort = SyncClipDataToArrayData(clip);
+				sort = SyncClipDataToArrayData(clip) || sort;
 			}
 		}
 
@@ -5121,17 +5141,17 @@ bool CQPasteWnd::DoMoveClipTOP()
 		{
 			if (theApp.m_GroupID > 0)
 			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::GroupSortDesc);
+				std::sort(activeItems.begin(), activeItems.end(), CMainTable::GroupSortDesc);
 			}
 			else
 			{
-				std::sort(m_listItems.begin(), m_listItems.end(), CMainTable::SortDesc);
+				std::sort(activeItems.begin(), activeItems.end(), CMainTable::SortDesc);
 			}
 
 			SelectIds(IDs);
 
-			m_lstHeader.RefreshVisibleRows();
-			m_lstHeader.RedrawWindow();
+			activeList.RefreshVisibleRows();
+			activeList.RedrawWindow();
 		}
 	}
 
@@ -7180,8 +7200,9 @@ bool CQPasteWnd::SyncClipDataToArrayData(CClip& clip)
 {
 	int row = 0;
 	bool found = false;
-	std::vector<CMainTable>::iterator iter = m_listItems.begin();
-	while (iter != m_listItems.end())
+	std::vector<CMainTable>& activeItems = m_bPinnedListActive ? m_pinnedItems : m_listItems;
+	std::vector<CMainTable>::iterator iter = activeItems.begin();
+	while (iter != activeItems.end())
 	{
 		if (iter->m_lID == clip.ID())
 		{
@@ -7205,22 +7226,24 @@ bool CQPasteWnd::SelectIds(ARRAY& ids)
 {
 	int row = 0;
 	bool found = false;
-	std::vector<CMainTable>::iterator iter = m_listItems.begin();
+	CQListCtrl& activeList = GetActiveList();
+	std::vector<CMainTable>& activeItems = m_bPinnedListActive ? m_pinnedItems : m_listItems;
+	std::vector<CMainTable>::iterator iter = activeItems.begin();
 
 	//sort so .Find works
 	ids.SortAscending();
 
-	while (iter != m_listItems.end())
+	while (iter != activeItems.end())
 	{
 		if (ids.Find(iter->m_lID))
 		{
 			if (found == false)
 			{
-				m_lstHeader.SetListPos(row);
+				activeList.SetListPos(row);
 			}
 			else
 			{
-				m_lstHeader.SetSelection(row);
+				activeList.SetSelection(row);
 			}
 
 			found = true;
