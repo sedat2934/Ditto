@@ -2079,9 +2079,44 @@ void CQListCtrl::SetLogFont(LOGFONT& font)
 	m_Font.DeleteObject();
 	m_boldFont.DeleteObject();
 
-	m_Font.CreateFontIndirect(&font);
-	font.lfWeight = 600;
-	m_boldFont.CreateFontIndirect(&font);
+	LOGFONT lf = font;
+	m_Font.CreateFontIndirect(&lf);
+
+	bool fontValid = false;
+	if (m_Font.GetSafeHandle() != NULL)
+	{
+		HDC hDC = ::GetDC(NULL);
+		if (hDC != NULL)
+		{
+			HFONT hOld = (HFONT)::SelectObject(hDC, m_Font.GetSafeHandle());
+			TEXTMETRIC tm = { 0 };
+			if (::GetTextMetrics(hDC, &tm) && tm.tmHeight > 0 && tm.tmAveCharWidth > 0)
+			{
+				fontValid = true;
+			}
+			::SelectObject(hDC, hOld);
+			::ReleaseDC(NULL, hDC);
+		}
+	}
+
+	if (!fontValid)
+	{
+		m_Font.DeleteObject();
+		LOGFONT fallbackLf = lf;
+		fallbackLf.lfCharSet = DEFAULT_CHARSET;
+		fallbackLf.lfItalic = FALSE;
+		if (fallbackLf.lfHeight == 0)
+		{
+			fallbackLf.lfHeight = (m_windowDpi != NULL) ? -m_windowDpi->Scale(14) : -14;
+		}
+		_tcsncpy_s(fallbackLf.lfFaceName, LF_FACESIZE, _T("Segoe UI"), _TRUNCATE);
+		lf = fallbackLf;
+		m_Font.CreateFontIndirect(&lf);
+	}
+
+	LOGFONT boldLf = lf;
+	boldLf.lfWeight = 600;
+	m_boldFont.CreateFontIndirect(&boldLf);
 
 	SetFont(&m_Font);
 }
