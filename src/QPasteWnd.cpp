@@ -549,6 +549,7 @@ int CQPasteWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	m_popupMsg.m_hWndPosRelativeTo = m_hWnd;
 
 	UpdateFont();
+	SetLinesPerRow(CGetSetOptions::GetLinesPerRow(), true, false);
 
 	m_thread.Start(this);
 	m_extraDataThread.Start(this);
@@ -1105,6 +1106,14 @@ BOOL CQPasteWnd::ShowQPasteWindow(BOOL bFillList)
 	m_lstPinned.SetShowTextForFirstTenHotKeys(FALSE);
 	m_lstPinned.SetShowIfClipWasPasted(CGetSetOptions::GetShowIfClipWasPasted());
 	m_bPinnedListActive = false;
+
+	if (m_lstHeader.GetRowHeight() < 12 || m_lstHeader.GetRowHeight() > 300 ||
+		m_lstPinned.GetRowHeight() < 12 || m_lstPinned.GetRowHeight() > 300 ||
+		(m_lstHeader.GetItemCount() > 0 && m_lstHeader.GetCountPerPage() <= 0))
+	{
+		UpdateFont();
+		SetLinesPerRow(CGetSetOptions::GetLinesPerRow(), true, false);
+	}
 
 	if (bFillList)
 	{
@@ -2901,6 +2910,7 @@ void CQPasteWnd::OnMenuQuickoptionsFont()
 		CGetSetOptions::SetFont(*dlg.m_cf.lpLogFont);
 		(*dlg.m_cf.lpLogFont).lfHeight = m_DittoWindow.m_dpi.Scale((*dlg.m_cf.lpLogFont).lfHeight);
 		m_lstHeader.SetLogFont(*dlg.m_cf.lpLogFont);
+		m_lstPinned.SetLogFont(*dlg.m_cf.lpLogFont);
 		this->SetLinesPerRow(CGetSetOptions::GetLinesPerRow(), true, true);
 	}
 
@@ -5822,6 +5832,7 @@ LRESULT CQPasteWnd::OnCancelFilter(WPARAM wParam, LPARAM lParam)
 LRESULT CQPasteWnd::OnPostOptions(WPARAM wParam, LPARAM lParam)
 {
 	UpdateFont();
+	SetLinesPerRow(CGetSetOptions::GetLinesPerRow(), true, false);
 	LoadShortcuts();
 
 	m_lstHeader.SetShowTextForFirstTenHotKeys(CGetSetOptions::GetShowTextForFirstTenHotKeys());
@@ -7994,6 +8005,10 @@ LRESULT CQPasteWnd::OnDpiChanged(WPARAM wParam, LPARAM lParam)
 	m_lstHeader.SetItemCountEx(0);
 
 	int dpi = HIWORD(wParam);
+	if (dpi <= 0)
+	{
+		dpi = 96;
+	}
 	m_DittoWindow.OnDpiChanged(this, dpi);
 
 	//RECT* const prcNewWindow = (RECT*)lParam;
@@ -8027,6 +8042,11 @@ LRESULT CQPasteWnd::OnDpiChanged(WPARAM wParam, LPARAM lParam)
 
 	m_lstHeader.SetItemCountEx(c);
 	m_lstHeader.SetListPos(Indexs[0]);
+
+	int pinnedCount = (int)m_pinnedItems.size();
+	m_lstPinned.SetItemCountEx(0);
+	m_lstPinned.SetItemCountEx(pinnedCount);
+	m_lstPinned.RefreshVisibleRows();
 
 	InvalidateNc();
 	this->Invalidate();

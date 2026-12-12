@@ -413,18 +413,46 @@ void CQListCtrl::SetNumberOfLinesPerRow(int nLines, bool force)
 
 void CQListCtrl::MeasureItem(LPMEASUREITEMSTRUCT lpMeasureItemStruct)
 {
-	TEXTMETRIC tm;
+	TEXTMETRIC tm = { 0 };
+	int lines = max(1, m_linesPerRow);
+	int border = (m_windowDpi != NULL) ? m_windowDpi->Scale(ROW_BOTTOM_BORDER) : ROW_BOTTOM_BORDER;
+	int computedHeight = 0;
+
 	HDC hDC = ::GetDC(NULL);
-	CFont* pFont = GetFont();
-	HFONT hFontOld = (HFONT)SelectObject(hDC, pFont->GetSafeHandle());
-	GetTextMetrics(hDC, &tm);
-	if (m_windowDpi != NULL)
+	if (hDC != NULL)
 	{
-		lpMeasureItemStruct->itemHeight = ((tm.tmHeight + tm.tmExternalLeading) * m_linesPerRow) + m_windowDpi->Scale(ROW_BOTTOM_BORDER);
-		m_rowHeight = lpMeasureItemStruct->itemHeight;
+		CFont* pFont = GetFont();
+		HFONT hFont = (pFont != NULL) ? (HFONT)pFont->GetSafeHandle() : NULL;
+		HFONT hFontOld = (hFont != NULL) ? (HFONT)SelectObject(hDC, hFont) : NULL;
+
+		if (GetTextMetrics(hDC, &tm) && tm.tmHeight > 0 && tm.tmHeight < 300)
+		{
+			int lineHeight = tm.tmHeight + max(0, (int)tm.tmExternalLeading);
+			computedHeight = (lineHeight * lines) + border;
+		}
+
+		if (hFontOld != NULL)
+		{
+			SelectObject(hDC, hFontOld);
+		}
+		::ReleaseDC(NULL, hDC);
 	}
-	SelectObject(hDC, hFontOld);
-	::ReleaseDC(NULL, hDC);
+
+	if (computedHeight < 12 || computedHeight > 500)
+	{
+		if (m_rowHeight >= 12 && m_rowHeight <= 500)
+		{
+			computedHeight = m_rowHeight;
+		}
+		else
+		{
+			int fallbackLine = (m_windowDpi != NULL) ? m_windowDpi->Scale(18) : 18;
+			computedHeight = (fallbackLine * lines) + border;
+		}
+	}
+
+	lpMeasureItemStruct->itemHeight = computedHeight;
+	m_rowHeight = computedHeight;
 }
 
 void CQListCtrl::OnCustomdrawList(NMHDR* pNMHDR, LRESULT* pResult)

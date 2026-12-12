@@ -10,7 +10,14 @@ public:
 		m_hWnd = hwnd;
 	}
 
-	void Update(int dpi) { m_dpi = dpi;  m_Initialized = true; }
+	void Update(int dpi)
+	{
+		if (dpi > 0)
+		{
+			m_dpi = dpi;
+			m_Initialized = true;
+		}
+	}
 
 	// Get screen DPI.
 	int GetDPI() { Init(); return m_dpi; }
@@ -40,8 +47,11 @@ private:
 					if (getDpi)
 					{
 						int dpi = getDpi(m_hWnd);
-						this->Update(dpi);
-						m_Initialized = true;
+						if (dpi > 0)
+						{
+							this->Update(dpi);
+							m_Initialized = true;
+						}
 					}
 					else
 					{
